@@ -16,6 +16,7 @@ const db = getFirestore(app);
 
 const DEFAULT_PIN = "018730";
 let allEntries = []; 
+let productCatalog = [];
 let dateNotes = {}; 
 let selectedSearchDate = ''; 
 let currentCart = []; 
@@ -28,6 +29,148 @@ function setAutoDateTime() {
         dtInput.value = now.toISOString().slice(0, 16);
     }
 }
+
+// =========================================================================
+// LIVE PRODUCT CATALOG (Firestore: cerrygant_products)
+// =========================================================================
+window.openProductCatalogModal = function() {
+    resetCatalogForm();
+    renderCatalogManagerList();
+    document.getElementById('productCatalogModal').classList.remove('hidden');
+};
+
+window.closeProductCatalogModal = function() {
+    resetCatalogForm();
+    document.getElementById('productCatalogModal').classList.add('hidden');
+};
+
+window.resetCatalogForm = function() {
+    document.getElementById('catalogEditId').value = '';
+    document.getElementById('catalogProductName').value = '';
+    document.getElementById('catalogCostPrice').value = '';
+    document.getElementById('catalogSubmitBtn').innerText = '+ প্রোডাক্ট সেভ করুন';
+    document.getElementById('catalogCancelEditBtn').classList.add('hidden');
+};
+
+window.startEditCatalogProduct = function(id) {
+    const prod = productCatalog.find(p => p.id === id);
+    if (!prod) return;
+    document.getElementById('catalogEditId').value = prod.id;
+    document.getElementById('catalogProductName').value = prod.name;
+    document.getElementById('catalogCostPrice').value = prod.costPrice;
+    document.getElementById('catalogSubmitBtn').innerText = 'আপডেট সেভ করুন';
+    document.getElementById('catalogCancelEditBtn').classList.remove('hidden');
+};
+
+window.saveCatalogProduct = async function(e) {
+    e.preventDefault();
+    const editId = document.getElementById('catalogEditId').value;
+    const name = document.getElementById('catalogProductName').value.trim();
+    const costPrice = parseFloat(document.getElementById('catalogCostPrice').value) || 0;
+
+    if (!name) {
+        alert("দয়া করে প্রোডাক্টের নাম লিখুন!");
+        return;
+    }
+
+    try {
+        if (editId) {
+            await updateDoc(doc(db, "cerrygant_products", editId), {
+                name,
+                costPrice,
+                updatedAt: new Date()
+            });
+            alert("প্রোডাক্ট ও কেনা দাম আপডেট হয়েছে!");
+        } else {
+            await addDoc(collection(db, "cerrygant_products"), {
+                name,
+                costPrice,
+                createdAt: new Date()
+            });
+            alert("নতুন প্রোডাক্ট লিস্টে যোগ হয়েছে!");
+        }
+        resetCatalogForm();
+    } catch (err) {
+        alert("সেভ করতে সমস্যা হয়েছে: " + err.message);
+    }
+};
+
+window.deleteCatalogProduct = async function(id) {
+    if (!confirm("এই প্রোডাক্টটি লিস্ট থেকে মুছে ফেলতে চান?")) return;
+    try {
+        await deleteDoc(doc(db, "cerrygant_products", id));
+    } catch (err) {
+        alert("ডিলিট করতে সমস্যা হয়েছে: " + err.message);
+    }
+};
+
+function renderCatalogManagerList() {
+    const container = document.getElementById('catalogListContainer');
+    if (!container) return;
+
+    if (productCatalog.length === 0) {
+        container.innerHTML = `<div class="text-center py-6 text-slate-500 text-xs">কোনো প্রোডাক্ট সেভ করা নেই। উপরে নাম ও কেনা দাম লিখে যোগ করুন।</div>`;
+        return;
+    }
+
+    container.innerHTML = productCatalog.map(prod => `
+        <div class="bg-slate-800/90 border border-slate-700 rounded-xl p-2.5 flex justify-between items-center text-xs">
+            <div>
+                <div class="font-bold text-slate-100">${prod.name}</div>
+                <div class="text-emerald-400 font-semibold mt-0.5">কেনা দাম: ৳${Number(prod.costPrice).toLocaleString('en-IN')}</div>
+            </div>
+            <div class="flex items-center gap-1.5">
+                <button type="button" onclick="startEditCatalogProduct('${prod.id}')" class="bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 px-2.5 py-1 rounded-lg hover:bg-indigo-600/30">
+                    এডিট
+                </button>
+                <button type="button" onclick="deleteCatalogProduct('${prod.id}')" class="bg-red-500/15 text-red-400 border border-red-500/30 px-2 py-1 rounded-lg hover:bg-red-500/25">
+                    🗑️
+                </button>
+            </div>
+        </div>
+    `).join('');
+}
+
+// Product Quick-Select Dropdown Helpers
+window.showProductSuggestions = function(filterText = "") {
+    const dropdown = document.getElementById('productSuggestions');
+    if (!dropdown) return;
+
+    const query = filterText.trim().toLowerCase();
+    const matches = productCatalog.filter(p => (p.name || '').toLowerCase().includes(query));
+
+    if (matches.length === 0) {
+        dropdown.classList.add('hidden');
+        return;
+    }
+
+    dropdown.innerHTML = matches.map(item => `
+        <button type="button" onmousedown="selectCatalogProduct('${item.name.replace(/'/g, "\\'")}', ${Number(item.costPrice) || 0})"
+            class="w-full text-left px-3 py-2 text-xs flex justify-between items-center hover:bg-indigo-600/30 text-slate-200 border-b border-slate-800 last:border-b-0 transition">
+            <span class="font-semibold">${item.name}</span>
+            <span class="text-emerald-400 font-bold">কেনা: ৳${Number(item.costPrice) || 0}</span>
+        </button>
+    `).join('');
+
+    dropdown.classList.remove('hidden');
+};
+
+window.selectCatalogProduct = function(name, costPrice) {
+    const nameInput = document.getElementById('cartProductName');
+    const costInput = document.getElementById('cartCostPrice');
+    const dropdown = document.getElementById('productSuggestions');
+
+    if (nameInput) nameInput.value = name;
+    if (costInput) costInput.value = costPrice;
+    if (dropdown) dropdown.classList.add('hidden');
+};
+
+window.hideProductSuggestionsDelayed = function() {
+    setTimeout(() => {
+        const dropdown = document.getElementById('productSuggestions');
+        if (dropdown) dropdown.classList.add('hidden');
+    }, 150);
+};
 
 window.handleAuth = function(e) {
     e.preventDefault();
@@ -69,6 +212,17 @@ window.switchTab = function(tabName) {
 
 function initApp() {
     setAutoDateTime();
+
+    onSnapshot(collection(db, "cerrygant_products"), (snapshot) => {
+        productCatalog = [];
+        snapshot.forEach((docSnap) => {
+            productCatalog.push({ id: docSnap.id, ...docSnap.data() });
+        });
+        productCatalog.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+        renderCatalogManagerList();
+    }, (error) => {
+        console.error("Product Catalog Error: ", error);
+    });
     
     onSnapshot(collection(db, "cerrygant_sales"), (snapshot) => {
         allEntries = [];

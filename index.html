@@ -2,7 +2,7 @@
 <html lang="bn">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>CERRYGANT - Private Money & Sales Manager</title>
     <!-- Tailwind CSS CDN -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -40,9 +40,14 @@
                 <span class="w-3 h-3 rounded-full bg-emerald-500 animate-pulse"></span>
                 <h1 class="font-bold text-lg tracking-wide text-indigo-400">CERRYGANT</h1>
             </div>
-            <button onclick="logout()" class="text-slate-400 hover:text-red-400 text-sm flex items-center gap-1 bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-700">
-                <i class="fa-solid fa-right-from-bracket"></i> লক
-            </button>
+            <div class="flex items-center gap-2">
+                <button onclick="openProductCatalogModal()" class="text-indigo-300 hover:text-white text-xs flex items-center gap-1 bg-indigo-600/20 border border-indigo-500/30 px-3 py-1.5 rounded-lg font-medium">
+                    <i class="fa-solid fa-boxes-stacked"></i> প্রোডাক্ট লিস্ট
+                </button>
+                <button onclick="logout()" class="text-slate-400 hover:text-red-400 text-sm flex items-center gap-1 bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-700">
+                    <i class="fa-solid fa-right-from-bracket"></i> লক
+                </button>
+            </div>
         </header>
 
         <!-- Navigation Tabs -->
@@ -90,9 +95,15 @@
 
                 <!-- Add Entry Form (Multi-Product Cart) -->
                 <div class="bg-slate-800 border border-slate-700 rounded-2xl p-4 shadow-lg">
-                    <h3 class="font-semibold text-slate-200 mb-3 flex items-center gap-2 text-sm">
-                        <i class="fa-solid fa-plus-circle text-indigo-400"></i> নতুন সেলস এন্ট্রি যোগ করুন (একাধিক প্রোডাক্টসহ)
-                    </h3>
+                    <div class="flex justify-between items-center mb-3">
+                        <h3 class="font-semibold text-slate-200 flex items-center gap-2 text-sm">
+                            <i class="fa-solid fa-plus-circle text-indigo-400"></i> নতুন সেলস এন্ট্রি যোগ করুন
+                        </h3>
+                        <button type="button" onclick="openProductCatalogModal()" class="text-[11px] text-indigo-400 hover:underline font-medium">
+                            + প্রোডাক্ট এডিট/যোগ
+                        </button>
+                    </div>
+
                     <form id="entryForm" onsubmit="handleAddEntry(event)" class="space-y-3">
                         <div>
                             <label class="text-xs text-slate-400 mb-1 block">তারিখ ও সময় (Auto Selected)</label>
@@ -109,7 +120,15 @@
                             <span class="text-xs font-bold text-indigo-400">প্রোডাক্ট ও পরিমাণ (Quantity) যোগ করুন:</span>
                             
                             <div class="grid grid-cols-2 gap-2">
-                                <input type="text" id="cartProductName" placeholder="প্রোডাক্টের নাম (যেমন: Shirt)" class="bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-slate-200">
+                                <div class="relative">
+                                    <input type="text" id="cartProductName" autocomplete="off"
+                                        onfocus="showProductSuggestions(this.value)"
+                                        oninput="showProductSuggestions(this.value)"
+                                        onblur="hideProductSuggestionsDelayed()"
+                                        placeholder="প্রোডাক্টের নাম (ক্লিক করুন)"
+                                        class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
+                                    <div id="productSuggestions" class="hidden absolute left-0 right-0 mt-1 bg-slate-950 border border-slate-700 rounded-lg shadow-xl max-h-44 overflow-y-auto z-30"></div>
+                                </div>
                                 <input type="number" id="cartProductQty" value="1" min="1" placeholder="পরিমাণ" class="bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-slate-200">
                             </div>
                             <div class="grid grid-cols-2 gap-2">
@@ -184,6 +203,42 @@
             </div>
 
         </main>
+    </div>
+
+    <!-- Product Catalog Manager Modal (Mobile Add / Edit / Delete) -->
+    <div id="productCatalogModal" class="fixed inset-0 bg-slate-950/85 hidden flex items-center justify-center p-4 z-50">
+        <div class="bg-slate-900 border border-slate-700 rounded-2xl p-4 w-full max-w-md max-h-[88vh] flex flex-col space-y-3 shadow-2xl">
+            <div class="flex justify-between items-center border-b border-slate-800 pb-2.5">
+                <h3 class="font-bold text-slate-100 text-sm flex items-center gap-2">
+                    <i class="fa-solid fa-boxes-stacked text-indigo-400"></i> প্রোডাক্ট ও কেনা দাম ম্যানেজ করুন
+                </h3>
+                <button type="button" onclick="closeProductCatalogModal()" class="text-slate-400 hover:text-white text-lg px-1">✕</button>
+            </div>
+
+            <!-- Add / Update Product Form -->
+            <form onsubmit="saveCatalogProduct(event)" class="bg-slate-800/80 border border-slate-700 rounded-xl p-3 space-y-2">
+                <input type="hidden" id="catalogEditId">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input type="text" id="catalogProductName" placeholder="প্রোডাক্টের নাম" required
+                        class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
+                    <input type="number" step="any" id="catalogCostPrice" placeholder="কেনা দাম (৳)" required
+                        class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
+                </div>
+                <div class="flex gap-2">
+                    <button type="submit" id="catalogSubmitBtn" class="flex-1 bg-indigo-600 hover:bg-indigo-500 text-white text-xs py-2 rounded-lg font-semibold transition">
+                        + প্রোডাক্ট সেভ করুন
+                    </button>
+                    <button type="button" id="catalogCancelEditBtn" onclick="resetCatalogForm()" class="hidden bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs px-3 py-2 rounded-lg">
+                        বাতিল
+                    </button>
+                </div>
+            </form>
+
+            <!-- Saved Products List -->
+            <div id="catalogListContainer" class="overflow-y-auto space-y-2 flex-1 pr-1">
+                <div class="text-center py-6 text-slate-500 text-xs">লোড হচ্ছে...</div>
+            </div>
+        </div>
     </div>
 
     <!-- Edit Transaction Modal Popup -->
