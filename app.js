@@ -19,6 +19,7 @@ let allEntries = [];
 let productCatalog = [];
 let dateNotes = {}; 
 let selectedSearchDate = ''; 
+let selectedDueCustomerQuery = '';
 let currentCart = []; 
 
 function setAutoDateTime() {
@@ -416,7 +417,6 @@ window.handleGlobalProductSearch = function(queryText) {
         }
     });
 
-    // Check current remaining stock in catalog for matching product(s)
     const matchingCatalogProducts = productCatalog.filter(p => (p.name || '').toLowerCase().includes(query));
     let stockInfoHtml = '';
     if (matchingCatalogProducts.length > 0) {
@@ -487,6 +487,31 @@ window.clearGlobalProductSearch = function() {
         resultBox.innerHTML = '';
     }
     if (clearBtn) clearBtn.classList.add('hidden');
+};
+
+// =========================================================================
+// DUE PAGE CUSTOMER SEARCH & TOTAL DUE CALCULATION
+// =========================================================================
+window.handleDueCustomerSearch = function(queryText) {
+    selectedDueCustomerQuery = queryText || '';
+    const clearBtn = document.getElementById('clearDueSearchBtn');
+    if (clearBtn) {
+        if (selectedDueCustomerQuery.trim()) {
+            clearBtn.classList.remove('hidden');
+        } else {
+            clearBtn.classList.add('hidden');
+        }
+    }
+    renderDuePage();
+};
+
+window.clearDueCustomerSearch = function() {
+    selectedDueCustomerQuery = '';
+    const input = document.getElementById('dueCustomerSearchInput');
+    const clearBtn = document.getElementById('clearDueSearchBtn');
+    if (input) input.value = '';
+    if (clearBtn) clearBtn.classList.add('hidden');
+    renderDuePage();
 };
 
 // =========================================================================
@@ -609,7 +634,6 @@ window.addCartItem = function() {
         return;
     }
 
-    // Validate available stock if product exists in catalog
     const matchedProd = productCatalog.find(p => p.id === catalogId || (p.name || '').trim().toLowerCase() === name.toLowerCase());
     if (matchedProd) {
         const sizesArr = Array.isArray(matchedProd.sizes) ? matchedProd.sizes : [];
@@ -706,7 +730,6 @@ function renderCartUI() {
 // SAVE SALE & AUTOMATICALLY DEDUCT STOCK QUANTITY BY SIZE
 // =========================================================================
 async function deductStockForSoldItems(soldItems) {
-    // Group sold quantities by product ID + size
     const deductionsByProduct = {};
 
     soldItems.forEach(item => {
@@ -782,6 +805,7 @@ window.handleAddEntry = async function(e) {
             productName: productNameSummary,
             customerName,
             customerNote: '', 
+            saleNote: '',
             costPrice: totalCost,
             sellPrice: totalSell,
             dueAmount,
@@ -789,7 +813,6 @@ window.handleAddEntry = async function(e) {
             createdAt: new Date()
         });
 
-        // Auto-deduct sold quantities from product stock
         await deductStockForSoldItems(itemsToSave);
         
         currentCart = [];
@@ -805,7 +828,7 @@ window.handleAddEntry = async function(e) {
 };
 
 // =========================================================================
-// HISTORY, EDIT, DUE & SUMMARY FUNCTIONS (ORIGINAL LOGIC PRESERVED)
+// HISTORY, INDIVIDUAL SALE NOTE, EDIT, DUE & SUMMARY FUNCTIONS
 // =========================================================================
 window.filterBySpecificDate = function(val) {
     selectedSearchDate = val; 
@@ -835,6 +858,22 @@ function renderFilteredHistory() {
 
     renderDateGroupedHistory(filtered);
 }
+
+// Save note strictly under a single sale entry (not shared with other sales)
+window.saveIndividualSaleNote = async function(entryId) {
+    const inputEl = document.getElementById(`saleNoteInput_${entryId}`);
+    if (!inputEl) return;
+    const noteText = inputEl.value;
+
+    try {
+        await updateDoc(doc(db, "cerrygant_sales", entryId), {
+            saleNote: noteText
+        });
+        alert("এই সেলের নোট সেভ হয়েছে!");
+    } catch (err) {
+        alert("সেলের নোট সেভ করতে সমস্যা হয়েছে: " + err.message);
+    }
+};
 
 window.editEntry = function(id) {
     const item = allEntries.find(e => e.id === id);
@@ -971,7 +1010,6 @@ function renderDateGroupedHistory(entries) {
         let daySell = dayItems.reduce((sum, i) => sum + Number(i.sellPrice || 0), 0);
         let dayProfit = dayItems.reduce((sum, i) => sum + Number(i.profit || 0), 0);
         let dayDue = dayItems.reduce((sum, i) => sum + Number(i.dueAmount || 0), 0);
-        let currentNote = dateNotes[dateStr] || '';
 
         let formattedDateHeader = new Date(dateStr).toLocaleDateString('bn-BD', {
             year: 'numeric', month: 'long', day: 'numeric'
@@ -1000,41 +1038,47 @@ function renderDateGroupedHistory(entries) {
                     </div>
                 </div>
 
-                <div class="space-y-2">
+                <div class="space-y-2.5">
                     ${dayItems.map(item => {
                         const isProfit = item.profit >= 0;
                         const timeStr = new Date(item.dateTime).toLocaleTimeString('bn-BD', {hour: '2-digit', minute:'2-digit'});
                         const dueVal = Number(item.dueAmount || 0);
                         const custName = item.customerName || 'General';
+                        const singleSaleNote = item.saleNote || '';
 
                         return `
-                            <div class="bg-slate-900/90 border border-slate-700/60 rounded-xl p-2.5 flex justify-between items-center text-xs">
-                                <div class="space-y-0.5">
-                                    <div class="font-semibold text-slate-200">${item.productName} <span class="text-indigo-300 font-normal">(${custName})</span></div>
-                                    <div class="text-[11px] text-slate-400">
-                                        কেনা: ৳${item.costPrice} | বিক্রি: ৳${item.sellPrice} ${dueVal > 0 ? `| <span class="text-amber-400 font-bold">বাকি: ৳${dueVal}</span>` : ''}
-                                    </div>
-                                    <div class="text-[9px] text-slate-500">${timeStr}</div>
-                                </div>
-                                <div class="text-right flex items-center gap-1.5">
-                                    <div>
-                                        <div class="font-bold ${isProfit ? 'text-emerald-400' : 'text-red-400'}">
-                                            ${isProfit ? '+' : ''}৳ ${item.profit}
+                            <div class="bg-slate-900/90 border border-slate-700/60 rounded-xl p-2.5 space-y-2 text-xs">
+                                <div class="flex justify-between items-center">
+                                    <div class="space-y-0.5">
+                                        <div class="font-semibold text-slate-200">${item.productName} <span class="text-indigo-300 font-normal">(${custName})</span></div>
+                                        <div class="text-[11px] text-slate-400">
+                                            কেনা: ৳${item.costPrice} | বিক্রি: ৳${item.sellPrice} ${dueVal > 0 ? `| <span class="text-amber-400 font-bold">বাকি: ৳${dueVal}</span>` : ''}
                                         </div>
+                                        <div class="text-[9px] text-slate-500">${timeStr}</div>
                                     </div>
-                                    <button onclick="editEntry('${item.id}')" title="এডিট" class="text-slate-400 hover:text-indigo-400 p-1">✏️</button>
-                                    <button onclick="deleteEntry('${item.id}')" title="ডিলিট" class="text-slate-400 hover:text-red-400 p-1">🗑️</button>
+                                    <div class="text-right flex items-center gap-1.5">
+                                        <div>
+                                            <div class="font-bold ${isProfit ? 'text-emerald-400' : 'text-red-400'}">
+                                                ${isProfit ? '+' : ''}৳ ${item.profit}
+                                            </div>
+                                        </div>
+                                        <button onclick="editEntry('${item.id}')" title="এডিট" class="text-slate-400 hover:text-indigo-400 p-1">✏️</button>
+                                        <button onclick="deleteEntry('${item.id}')" title="ডিলিট" class="text-slate-400 hover:text-red-400 p-1">🗑️</button>
+                                    </div>
+                                </div>
+
+                                <!-- Individual Note Strictly For This Sale Entry -->
+                                <div class="pt-1.5 border-t border-slate-800 flex gap-1.5 items-center">
+                                    <input type="text" id="saleNoteInput_${item.id}" value="${singleSaleNote}" placeholder="এই সেলের নোট লিখুন..."
+                                        class="bg-slate-950 border border-slate-700/80 rounded-lg px-2.5 py-1 text-[11px] text-slate-200 w-full focus:outline-none focus:border-indigo-500">
+                                    <button type="button" onclick="saveIndividualSaleNote('${item.id}')"
+                                        class="bg-indigo-600/80 hover:bg-indigo-600 text-white text-[11px] px-2.5 py-1 rounded-lg font-medium whitespace-nowrap">
+                                        নোট সেভ
+                                    </button>
                                 </div>
                             </div>
                         `;
                     }).join('')}
-                </div>
-
-                <div class="pt-2 border-t border-slate-700/60">
-                    <div class="flex gap-2 items-center">
-                        <input type="text" id="noteInput_${dateStr}" value="${currentNote}" placeholder="এই তারিখের জন্য নোট লিখুন..." class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 w-full focus:outline-none focus:border-indigo-500">
-                        <button onclick="saveDateNote('${dateStr}')" class="bg-indigo-600 hover:bg-indigo-500 text-white text-xs px-3 py-1.5 rounded-lg font-medium whitespace-nowrap">নোট সেভ</button>
-                    </div>
                 </div>
             </div>
         `;
@@ -1046,19 +1090,46 @@ function renderDateGroupedHistory(entries) {
 function renderDuePage() {
     const dueListEl = document.getElementById('dueListPage');
     const totalDueCountEl = document.getElementById('totalDueCount');
+    const summaryBanner = document.getElementById('searchedCustomerDueSummary');
     if(!dueListEl) return;
 
-    const dueEntries = allEntries.filter(item => Number(item.dueAmount || 0) > 0);
-    
-    let totalDueSum = dueEntries.reduce((sum, item) => sum + Number(item.dueAmount || 0), 0);
-    if(totalDueCountEl) totalDueCountEl.innerText = `৳ ${totalDueSum.toLocaleString('en-IN')} মোট বাকি`;
+    const allDueEntries = allEntries.filter(item => Number(item.dueAmount || 0) > 0);
+    const trimmedQuery = (selectedDueCustomerQuery || '').trim().toLowerCase();
 
-    if(dueEntries.length === 0) {
-        dueListEl.innerHTML = `<div class="text-center py-8 text-slate-500 text-xs">এই মুহূর্তে কোনো কাস্টমারের বাকি (due) নেই</div>`;
+    const filteredDueEntries = trimmedQuery
+        ? allDueEntries.filter(item => (item.customerName || 'কাস্টমার').toLowerCase().includes(trimmedQuery))
+        : allDueEntries;
+
+    if (summaryBanner) {
+        if (trimmedQuery) {
+            const matchedCustomerDueTotal = filteredDueEntries.reduce((sum, item) => sum + Number(item.dueAmount || 0), 0);
+            summaryBanner.innerHTML = `
+                <div>
+                    <div class="text-xs text-slate-300">"<b class="text-amber-300">${selectedDueCustomerQuery}</b>"-এর মোট বাকি:</div>
+                    <div class="text-[11px] text-slate-400">${filteredDueEntries.length} টি বাকি এন্ট্রি পাওয়া গেছে</div>
+                </div>
+                <div class="text-base font-extrabold text-amber-400">৳ ${matchedCustomerDueTotal.toLocaleString('en-IN')}</div>
+            `;
+            summaryBanner.classList.remove('hidden');
+        } else {
+            summaryBanner.classList.add('hidden');
+            summaryBanner.innerHTML = '';
+        }
+    }
+
+    let totalDueSum = filteredDueEntries.reduce((sum, item) => sum + Number(item.dueAmount || 0), 0);
+    if(totalDueCountEl) {
+        totalDueCountEl.innerText = trimmedQuery
+            ? `৳ ${totalDueSum.toLocaleString('en-IN')} ম্যাচড বাকি`
+            : `৳ ${totalDueSum.toLocaleString('en-IN')} মোট বাকি`;
+    }
+
+    if(filteredDueEntries.length === 0) {
+        dueListEl.innerHTML = `<div class="text-center py-8 text-slate-500 text-xs">${trimmedQuery ? `"${selectedDueCustomerQuery}" নামে কোনো বাকি পাওয়া যায়নি` : 'এই মুহূর্তে কোনো কাস্টমারের বাকি (due) নেই'}</div>`;
         return;
     }
 
-    dueListEl.innerHTML = dueEntries.map(item => {
+    dueListEl.innerHTML = filteredDueEntries.map(item => {
         const dateFormatted = new Date(item.dateTime).toLocaleString('bn-BD', { month: 'short', day: 'numeric', year: 'numeric' });
         const custNote = item.customerNote || '';
 
