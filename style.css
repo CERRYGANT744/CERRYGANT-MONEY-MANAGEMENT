@@ -5,3 +5,10 @@ body {
 input[type="datetime-local"]::-webkit-calendar-picker-indicator {
     filter: invert(0.8);
 }
+
+/* +4pt enlarged typography for auto-suggested product names and prices */
+.auto-price-large-font {
+    font-size: 18px !important; /* Upgraded from 12px (text-xs) by +4pt (~5.33px) */
+    line-height: 1.4 !important;
+    font-weight: 700 !important;
+}

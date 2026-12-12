@@ -42,7 +42,7 @@
             </div>
             <div class="flex items-center gap-2">
                 <button onclick="openProductCatalogModal()" class="text-indigo-300 hover:text-white text-xs flex items-center gap-1 bg-indigo-600/20 border border-indigo-500/30 px-3 py-1.5 rounded-lg font-medium">
-                    <i class="fa-solid fa-boxes-stacked"></i> প্রোডাক্ট লিস্ট
+                    <i class="fa-solid fa-boxes-stacked"></i> প্রোডাক্ট ও স্টক
                 </button>
                 <button onclick="logout()" class="text-slate-400 hover:text-red-400 text-sm flex items-center gap-1 bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-700">
                     <i class="fa-solid fa-right-from-bracket"></i> লক
@@ -93,6 +93,25 @@
                     </div>
                 </div>
 
+                <!-- Global Product Sales Search Bar -->
+                <div class="bg-slate-800 border border-indigo-500/40 rounded-2xl p-4 shadow-lg space-y-3">
+                    <div class="flex justify-between items-center">
+                        <h3 class="font-semibold text-indigo-300 text-sm flex items-center gap-2">
+                            <i class="fa-solid fa-magnifying-glass text-indigo-400"></i> প্রোডাক্ট সার্চ ও মোট বিক্রয় হিসাব
+                        </h3>
+                        <button type="button" id="clearProductSearchBtn" onclick="clearGlobalProductSearch()" class="hidden text-xs text-red-400 hover:underline">
+                            ক্লিয়ার ✕
+                        </button>
+                    </div>
+                    <div class="relative">
+                        <input type="text" id="globalProductSearchInput" oninput="handleGlobalProductSearch(this.value)"
+                            placeholder="প্রোডাক্টের নাম লিখুন (যেমন: T-Shirt, Panjabi)..."
+                            class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-indigo-500">
+                    </div>
+                    <!-- Search Result Summary & History -->
+                    <div id="globalProductSearchResult" class="hidden space-y-2.5 pt-1"></div>
+                </div>
+
                 <!-- Add Entry Form (Multi-Product Cart) -->
                 <div class="bg-slate-800 border border-slate-700 rounded-2xl p-4 shadow-lg">
                     <div class="flex justify-between items-center mb-3">
@@ -100,7 +119,7 @@
                             <i class="fa-solid fa-plus-circle text-indigo-400"></i> নতুন সেলস এন্ট্রি যোগ করুন
                         </h3>
                         <button type="button" onclick="openProductCatalogModal()" class="text-[11px] text-indigo-400 hover:underline font-medium">
-                            + প্রোডাক্ট এডিট/যোগ
+                            + প্রোডাক্ট ও স্টক ম্যানেজ
                         </button>
                     </div>
 
@@ -116,27 +135,49 @@
                         </div>
 
                         <!-- Dynamic Product Cart Section -->
-                        <div class="bg-slate-900/80 p-3 rounded-xl border border-slate-700 space-y-2">
-                            <span class="text-xs font-bold text-indigo-400">প্রোডাক্ট ও পরিমাণ (Quantity) যোগ করুন:</span>
+                        <div class="bg-slate-900/80 p-3 rounded-xl border border-slate-700 space-y-2.5">
+                            <span class="text-xs font-bold text-indigo-400">প্রোডাক্ট, সাইজ ও পরিমাণ (Quantity) যোগ করুন:</span>
                             
+                            <input type="hidden" id="selectedCatalogId">
+                            <div class="relative">
+                                <input type="text" id="cartProductName" autocomplete="off"
+                                    onfocus="showProductSuggestions(this.value)"
+                                    oninput="onCartProductNameInput(this.value)"
+                                    onblur="hideProductSuggestionsDelayed()"
+                                    placeholder="প্রোডাক্টের নাম (ক্লিক করুন)"
+                                    class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 auto-price-large-font text-slate-100 focus:outline-none focus:border-indigo-500">
+                                <div id="productSuggestions" class="hidden absolute left-0 right-0 mt-1 bg-slate-950 border border-slate-700 rounded-lg shadow-2xl max-h-56 overflow-y-auto z-30"></div>
+                            </div>
+
+                            <!-- Live Stock & Size Indicator Banner -->
+                            <div id="liveStockBanner" class="hidden bg-slate-800/90 border border-indigo-500/30 rounded-lg px-3 py-2 text-xs text-slate-200 flex flex-wrap justify-between items-center gap-1">
+                            </div>
+
                             <div class="grid grid-cols-2 gap-2">
-                                <div class="relative">
-                                    <input type="text" id="cartProductName" autocomplete="off"
-                                        onfocus="showProductSuggestions(this.value)"
-                                        oninput="showProductSuggestions(this.value)"
-                                        onblur="hideProductSuggestionsDelayed()"
-                                        placeholder="প্রোডাক্টের নাম (ক্লিক করুন)"
-                                        class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
-                                    <div id="productSuggestions" class="hidden absolute left-0 right-0 mt-1 bg-slate-950 border border-slate-700 rounded-lg shadow-xl max-h-44 overflow-y-auto z-30"></div>
+                                <div>
+                                    <label class="text-[11px] text-slate-400 block mb-0.5">সাইজ (Size)</label>
+                                    <select id="cartProductSize" onchange="updateLiveStockForSelectedSize()" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-sm font-semibold text-slate-200 focus:outline-none focus:border-indigo-500">
+                                        <option value="">সাইজ সিলেক্ট করুন</option>
+                                    </select>
                                 </div>
-                                <input type="number" id="cartProductQty" value="1" min="1" placeholder="পরিমাণ" class="bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-slate-200">
+                                <div>
+                                    <label class="text-[11px] text-slate-400 block mb-0.5">পরিমাণ (Quantity)</label>
+                                    <input type="number" id="cartProductQty" value="1" min="1" placeholder="পরিমাণ" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-sm font-semibold text-slate-200">
+                                </div>
                             </div>
+
                             <div class="grid grid-cols-2 gap-2">
-                                <input type="number" id="cartCostPrice" placeholder="একক ক্রয় মূল্য (৳)" class="bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-slate-200">
-                                <input type="number" id="cartSellPrice" placeholder="একক বিক্রয় মূল্য (৳)" class="bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-slate-200">
+                                <div>
+                                    <label class="text-[11px] text-slate-400 block mb-0.5">একক ক্রয় মূল্য (৳)</label>
+                                    <input type="number" id="cartCostPrice" placeholder="ক্রয় মূল্য (৳)" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 auto-price-large-font text-emerald-400">
+                                </div>
+                                <div>
+                                    <label class="text-[11px] text-slate-400 block mb-0.5">একক বিক্রয় মূল্য (৳)</label>
+                                    <input type="number" id="cartSellPrice" placeholder="বিক্রয় মূল্য (৳)" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 auto-price-large-font text-slate-100">
+                                </div>
                             </div>
                             
-                            <button type="button" onclick="addCartItem()" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white text-xs py-2 rounded-lg font-medium transition">
+                            <button type="button" onclick="addCartItem()" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white text-xs py-2.5 rounded-lg font-medium transition">
                                 + তালিকায় এই প্রোডাক্ট যোগ করুন
                             </button>
 
@@ -205,18 +246,18 @@
         </main>
     </div>
 
-    <!-- Product Catalog Manager Modal (Mobile Add / Edit / Delete) -->
+    <!-- Product Catalog & Stock Manager Modal -->
     <div id="productCatalogModal" class="fixed inset-0 bg-slate-950/85 hidden flex items-center justify-center p-4 z-50">
         <div class="bg-slate-900 border border-slate-700 rounded-2xl p-4 w-full max-w-md max-h-[88vh] flex flex-col space-y-3 shadow-2xl">
             <div class="flex justify-between items-center border-b border-slate-800 pb-2.5">
                 <h3 class="font-bold text-slate-100 text-sm flex items-center gap-2">
-                    <i class="fa-solid fa-boxes-stacked text-indigo-400"></i> প্রোডাক্ট ও কেনা দাম ম্যানেজ করুন
+                    <i class="fa-solid fa-boxes-stacked text-indigo-400"></i> প্রোডাক্ট, দাম ও সাইজ স্টক ম্যানেজ
                 </h3>
                 <button type="button" onclick="closeProductCatalogModal()" class="text-slate-400 hover:text-white text-lg px-1">✕</button>
             </div>
 
             <!-- Add / Update Product Form -->
-            <form onsubmit="saveCatalogProduct(event)" class="bg-slate-800/80 border border-slate-700 rounded-xl p-3 space-y-2">
+            <form onsubmit="saveCatalogProduct(event)" class="bg-slate-800/80 border border-slate-700 rounded-xl p-3 space-y-2.5">
                 <input type="hidden" id="catalogEditId">
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <input type="text" id="catalogProductName" placeholder="প্রোডাক্টের নাম" required
@@ -224,9 +265,23 @@
                     <input type="number" step="any" id="catalogCostPrice" placeholder="কেনা দাম (৳)" required
                         class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
                 </div>
+
+                <!-- Size & Quantity Builder -->
+                <div class="bg-slate-900/70 border border-slate-700/80 rounded-lg p-2.5 space-y-2">
+                    <div class="flex justify-between items-center">
+                        <span class="text-[11px] font-semibold text-indigo-300">সাইজ ও স্টক পরিমাণ (Quantity) যোগ করুন:</span>
+                        <button type="button" onclick="addCatalogSizeRow()" class="text-[11px] bg-indigo-600/30 text-indigo-300 border border-indigo-500/40 px-2 py-0.5 rounded hover:bg-indigo-600/50">
+                            + সাইজ যোগ
+                        </button>
+                    </div>
+                    <div id="catalogSizesContainer" class="space-y-1.5 max-h-32 overflow-y-auto">
+                        <!-- Dynamic Size + Qty rows -->
+                    </div>
+                </div>
+
                 <div class="flex gap-2">
                     <button type="submit" id="catalogSubmitBtn" class="flex-1 bg-indigo-600 hover:bg-indigo-500 text-white text-xs py-2 rounded-lg font-semibold transition">
-                        + প্রোডাক্ট সেভ করুন
+                        + প্রোডাক্ট ও স্টক সেভ করুন
                     </button>
                     <button type="button" id="catalogCancelEditBtn" onclick="resetCatalogForm()" class="hidden bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs px-3 py-2 rounded-lg">
                         বাতিল

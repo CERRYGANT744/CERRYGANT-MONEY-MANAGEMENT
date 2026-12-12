@@ -31,7 +31,7 @@ function setAutoDateTime() {
 }
 
 // =========================================================================
-// LIVE PRODUCT CATALOG (Firestore: cerrygant_products)
+// LIVE PRODUCT CATALOG & SIZE STOCK (Firestore: cerrygant_products)
 // =========================================================================
 window.openProductCatalogModal = function() {
     resetCatalogForm();
@@ -44,12 +44,36 @@ window.closeProductCatalogModal = function() {
     document.getElementById('productCatalogModal').classList.add('hidden');
 };
 
+window.addCatalogSizeRow = function(sizeVal = '', qtyVal = '') {
+    const container = document.getElementById('catalogSizesContainer');
+    if (!container) return;
+
+    const row = document.createElement('div');
+    row.className = 'catalog-size-row flex items-center gap-1.5';
+    row.innerHTML = `
+        <input type="text" placeholder="সাইজ (যেমন: M, L, XL)" value="${sizeVal}"
+            class="cat-size-input w-1/2 bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
+        <input type="number" min="0" placeholder="পরিমাণ (Qty)" value="${qtyVal}"
+            class="cat-qty-input w-1/2 bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs text-emerald-400 font-semibold focus:outline-none focus:border-indigo-500">
+        <button type="button" onclick="this.parentElement.remove()" class="text-red-400 hover:text-red-300 px-1 text-xs">✕</button>
+    `;
+    container.appendChild(row);
+};
+
 window.resetCatalogForm = function() {
     document.getElementById('catalogEditId').value = '';
     document.getElementById('catalogProductName').value = '';
     document.getElementById('catalogCostPrice').value = '';
-    document.getElementById('catalogSubmitBtn').innerText = '+ প্রোডাক্ট সেভ করুন';
+    document.getElementById('catalogSubmitBtn').innerText = '+ প্রোডাক্ট ও স্টক সেভ করুন';
     document.getElementById('catalogCancelEditBtn').classList.add('hidden');
+
+    const container = document.getElementById('catalogSizesContainer');
+    if (container) {
+        container.innerHTML = '';
+        addCatalogSizeRow('M', '');
+        addCatalogSizeRow('L', '');
+        addCatalogSizeRow('XL', '');
+    }
 };
 
 window.startEditCatalogProduct = function(id) {
@@ -60,6 +84,16 @@ window.startEditCatalogProduct = function(id) {
     document.getElementById('catalogCostPrice').value = prod.costPrice;
     document.getElementById('catalogSubmitBtn').innerText = 'আপডেট সেভ করুন';
     document.getElementById('catalogCancelEditBtn').classList.remove('hidden');
+
+    const container = document.getElementById('catalogSizesContainer');
+    if (container) {
+        container.innerHTML = '';
+        if (Array.isArray(prod.sizes) && prod.sizes.length > 0) {
+            prod.sizes.forEach(s => addCatalogSizeRow(s.size, s.qty));
+        } else {
+            addCatalogSizeRow('Free Size', prod.stockQty || 0);
+        }
+    }
 };
 
 window.saveCatalogProduct = async function(e) {
@@ -73,21 +107,40 @@ window.saveCatalogProduct = async function(e) {
         return;
     }
 
+    const sizeRows = document.querySelectorAll('#catalogSizesContainer .catalog-size-row');
+    const sizes = [];
+    sizeRows.forEach(row => {
+        const sizeName = row.querySelector('.cat-size-input').value.trim();
+        const qtyRaw = row.querySelector('.cat-qty-input').value;
+        if (sizeName !== '' || qtyRaw !== '') {
+            sizes.push({
+                size: sizeName || 'Free Size',
+                qty: Math.max(0, parseInt(qtyRaw) || 0)
+            });
+        }
+    });
+
+    const totalStock = sizes.reduce((sum, item) => sum + item.qty, 0);
+
     try {
         if (editId) {
             await updateDoc(doc(db, "cerrygant_products", editId), {
                 name,
                 costPrice,
+                sizes,
+                stockQty: totalStock,
                 updatedAt: new Date()
             });
-            alert("প্রোডাক্ট ও কেনা দাম আপডেট হয়েছে!");
+            alert("প্রোডাক্ট, দাম ও স্টক আপডেট হয়েছে!");
         } else {
             await addDoc(collection(db, "cerrygant_products"), {
                 name,
                 costPrice,
+                sizes,
+                stockQty: totalStock,
                 createdAt: new Date()
             });
-            alert("নতুন প্রোডাক্ট লিস্টে যোগ হয়েছে!");
+            alert("নতুন প্রোডাক্ট ও স্টক লিস্টে যোগ হয়েছে!");
         }
         resetCatalogForm();
     } catch (err) {
@@ -109,29 +162,56 @@ function renderCatalogManagerList() {
     if (!container) return;
 
     if (productCatalog.length === 0) {
-        container.innerHTML = `<div class="text-center py-6 text-slate-500 text-xs">কোনো প্রোডাক্ট সেভ করা নেই। উপরে নাম ও কেনা দাম লিখে যোগ করুন।</div>`;
+        container.innerHTML = `<div class="text-center py-6 text-slate-500 text-xs">কোনো প্রোডাক্ট সেভ করা নেই। উপরে নাম, কেনা দাম ও সাইজ-স্টক লিখে যোগ করুন।</div>`;
         return;
     }
 
-    container.innerHTML = productCatalog.map(prod => `
-        <div class="bg-slate-800/90 border border-slate-700 rounded-xl p-2.5 flex justify-between items-center text-xs">
-            <div>
-                <div class="font-bold text-slate-100">${prod.name}</div>
-                <div class="text-emerald-400 font-semibold mt-0.5">কেনা দাম: ৳${Number(prod.costPrice).toLocaleString('en-IN')}</div>
+    container.innerHTML = productCatalog.map(prod => {
+        const sizesArr = Array.isArray(prod.sizes) ? prod.sizes : [];
+        const totalStock = sizesArr.length > 0
+            ? sizesArr.reduce((sum, s) => sum + Number(s.qty || 0), 0)
+            : Number(prod.stockQty || 0);
+
+        const sizeBadges = sizesArr.length > 0
+            ? sizesArr.map(s => `<span class="inline-block bg-slate-900 border border-slate-700 px-1.5 py-0.5 rounded text-[10px] ${Number(s.qty) > 0 ? 'text-indigo-300' : 'text-red-400'}">${s.size}: <b>${s.qty}</b></span>`).join(' ')
+            : `<span class="text-[10px] text-slate-400">মোট স্টক: ${totalStock} টি</span>`;
+
+        return `
+            <div class="bg-slate-800/90 border border-slate-700 rounded-xl p-2.5 flex justify-between items-start gap-2 text-xs">
+                <div class="space-y-1">
+                    <div class="font-bold text-slate-100">${prod.name} <span class="text-[11px] font-semibold ${totalStock > 0 ? 'text-emerald-400' : 'text-red-400'}">(মোট: ${totalStock} পিস)</span></div>
+                    <div class="text-emerald-400 font-semibold">কেনা দাম: ৳${Number(prod.costPrice).toLocaleString('en-IN')}</div>
+                    <div class="flex flex-wrap gap-1 pt-0.5">${sizeBadges}</div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                    <button type="button" onclick="startEditCatalogProduct('${prod.id}')" class="bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 px-2.5 py-1 rounded-lg hover:bg-indigo-600/30">
+                        এডিট
+                    </button>
+                    <button type="button" onclick="deleteCatalogProduct('${prod.id}')" class="bg-red-500/15 text-red-400 border border-red-500/30 px-2 py-1 rounded-lg hover:bg-red-500/25">
+                        🗑️
+                    </button>
+                </div>
             </div>
-            <div class="flex items-center gap-1.5">
-                <button type="button" onclick="startEditCatalogProduct('${prod.id}')" class="bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 px-2.5 py-1 rounded-lg hover:bg-indigo-600/30">
-                    এডিট
-                </button>
-                <button type="button" onclick="deleteCatalogProduct('${prod.id}')" class="bg-red-500/15 text-red-400 border border-red-500/30 px-2 py-1 rounded-lg hover:bg-red-500/25">
-                    🗑️
-                </button>
-            </div>
-        </div>
-    `).join('');
+        `;
+    }).join('');
 }
 
-// Product Quick-Select Dropdown Helpers
+// =========================================================================
+// PRODUCT QUICK-SELECT DROPDOWN (+4pt LARGER FONT & SIZE STOCK DISPLAY)
+// =========================================================================
+window.onCartProductNameInput = function(val) {
+    const matchedProd = productCatalog.find(p => (p.name || '').trim().toLowerCase() === val.trim().toLowerCase());
+    if (matchedProd) {
+        document.getElementById('selectedCatalogId').value = matchedProd.id;
+        document.getElementById('cartCostPrice').value = matchedProd.costPrice;
+        populateSizeDropdownForProduct(matchedProd);
+    } else {
+        document.getElementById('selectedCatalogId').value = '';
+        resetSizeDropdownAndBanner();
+    }
+    showProductSuggestions(val);
+};
+
 window.showProductSuggestions = function(filterText = "") {
     const dropdown = document.getElementById('productSuggestions');
     if (!dropdown) return;
@@ -144,34 +224,274 @@ window.showProductSuggestions = function(filterText = "") {
         return;
     }
 
-    dropdown.innerHTML = matches.map(item => `
-        <button type="button" onmousedown="selectCatalogProduct('${item.name.replace(/'/g, "\\'")}', ${Number(item.costPrice) || 0})"
-            class="w-full text-left px-3 py-2 text-xs flex justify-between items-center hover:bg-indigo-600/30 text-slate-200 border-b border-slate-800 last:border-b-0 transition">
-            <span class="font-semibold">${item.name}</span>
-            <span class="text-emerald-400 font-bold">কেনা: ৳${Number(item.costPrice) || 0}</span>
-        </button>
-    `).join('');
+    dropdown.innerHTML = matches.map(item => {
+        const sizesArr = Array.isArray(item.sizes) ? item.sizes : [];
+        const totalStock = sizesArr.length > 0
+            ? sizesArr.reduce((sum, s) => sum + Number(s.qty || 0), 0)
+            : Number(item.stockQty || 0);
+        const sizeSummary = sizesArr.length > 0
+            ? sizesArr.map(s => `${s.size}(${s.qty})`).join(', ')
+            : `স্টক: ${totalStock}টি`;
+
+        return `
+            <button type="button" onmousedown="selectCatalogProductById('${item.id}')"
+                class="w-full text-left px-3.5 py-2.5 flex flex-col gap-0.5 hover:bg-indigo-600/30 text-slate-100 border-b border-slate-800 last:border-b-0 transition">
+                <div class="flex justify-between items-center w-full auto-price-large-font">
+                    <span class="font-bold text-slate-100">${item.name}</span>
+                    <span class="text-emerald-400 font-extrabold">৳${Number(item.costPrice) || 0}</span>
+                </div>
+                <div class="text-xs text-indigo-300 font-medium">
+                    অবশিষ্ট স্টক: <span class="${totalStock > 0 ? 'text-amber-300 font-bold' : 'text-red-400 font-bold'}">${totalStock} পিস</span> ${sizesArr.length > 0 ? `• সাইজ: ${sizeSummary}` : ''}
+                </div>
+            </button>
+        `;
+    }).join('');
 
     dropdown.classList.remove('hidden');
 };
 
-window.selectCatalogProduct = function(name, costPrice) {
+window.selectCatalogProductById = function(id) {
+    const prod = productCatalog.find(p => p.id === id);
+    if (!prod) return;
+
     const nameInput = document.getElementById('cartProductName');
     const costInput = document.getElementById('cartCostPrice');
+    const idInput = document.getElementById('selectedCatalogId');
     const dropdown = document.getElementById('productSuggestions');
 
-    if (nameInput) nameInput.value = name;
-    if (costInput) costInput.value = costPrice;
+    if (idInput) idInput.value = prod.id;
+    if (nameInput) nameInput.value = prod.name;
+    if (costInput) costInput.value = Number(prod.costPrice) || 0;
     if (dropdown) dropdown.classList.add('hidden');
+
+    populateSizeDropdownForProduct(prod);
 };
+
+function populateSizeDropdownForProduct(prod) {
+    const sizeSelect = document.getElementById('cartProductSize');
+    const banner = document.getElementById('liveStockBanner');
+    if (!sizeSelect || !banner) return;
+
+    const sizesArr = Array.isArray(prod.sizes) ? prod.sizes : [];
+    const totalStock = sizesArr.length > 0
+        ? sizesArr.reduce((sum, s) => sum + Number(s.qty || 0), 0)
+        : Number(prod.stockQty || 0);
+
+    sizeSelect.innerHTML = '';
+    if (sizesArr.length > 0) {
+        sizesArr.forEach(s => {
+            const opt = document.createElement('option');
+            opt.value = s.size;
+            opt.textContent = `${s.size} (${s.qty} পিস আছে)`;
+            sizeSelect.appendChild(opt);
+        });
+        const firstAvailable = sizesArr.find(s => Number(s.qty) > 0);
+        if (firstAvailable) sizeSelect.value = firstAvailable.size;
+    } else {
+        const opt = document.createElement('option');
+        opt.value = 'Free Size';
+        opt.textContent = `Free Size (${totalStock} পিস আছে)`;
+        sizeSelect.appendChild(opt);
+    }
+
+    const badges = sizesArr.length > 0
+        ? sizesArr.map(s => `<span class="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 ${Number(s.qty) > 0 ? 'text-emerald-400' : 'text-red-400'}">${s.size}: <b>${s.qty}</b></span>`).join(' ')
+        : `<span class="text-emerald-400 font-bold">${totalStock} পিস</span>`;
+
+    banner.innerHTML = `
+        <div>মোট স্টক আছে: <span class="font-bold ${totalStock > 0 ? 'text-emerald-400' : 'text-red-400'}">${totalStock} পিস</span></div>
+        <div class="flex flex-wrap gap-1">${badges}</div>
+    `;
+    banner.classList.remove('hidden');
+}
+
+window.updateLiveStockForSelectedSize = function() {
+    const catalogId = document.getElementById('selectedCatalogId').value;
+    const selectedSize = document.getElementById('cartProductSize').value;
+    const prod = productCatalog.find(p => p.id === catalogId);
+    const banner = document.getElementById('liveStockBanner');
+    if (!prod || !banner) return;
+
+    const sizesArr = Array.isArray(prod.sizes) ? prod.sizes : [];
+    const sizeObj = sizesArr.find(s => s.size === selectedSize);
+    const totalStock = sizesArr.length > 0
+        ? sizesArr.reduce((sum, s) => sum + Number(s.qty || 0), 0)
+        : Number(prod.stockQty || 0);
+
+    const specificQty = sizeObj ? Number(sizeObj.qty || 0) : totalStock;
+    banner.innerHTML = `
+        <div>সাইজ <b class="text-indigo-300">${selectedSize || 'Standard'}</b> স্টকে আছে: <b class="${specificQty > 0 ? 'text-emerald-400' : 'text-red-400'}">${specificQty} পিস</b></div>
+        <div class="text-slate-400">মোট স্টক: <b class="text-slate-200">${totalStock} পিস</b></div>
+    `;
+};
+
+function resetSizeDropdownAndBanner() {
+    const sizeSelect = document.getElementById('cartProductSize');
+    const banner = document.getElementById('liveStockBanner');
+    if (sizeSelect) {
+        sizeSelect.innerHTML = `<option value="">সাইজ সিলেক্ট করুন (ঐচ্ছিক)</option>
+            <option value="S">S</option>
+            <option value="M">M</option>
+            <option value="L">L</option>
+            <option value="XL">XL</option>
+            <option value="XXL">XXL</option>`;
+    }
+    if (banner) {
+        banner.classList.add('hidden');
+        banner.innerHTML = '';
+    }
+}
 
 window.hideProductSuggestionsDelayed = function() {
     setTimeout(() => {
         const dropdown = document.getElementById('productSuggestions');
         if (dropdown) dropdown.classList.add('hidden');
-    }, 150);
+    }, 180);
 };
 
+// =========================================================================
+// GLOBAL PRODUCT SEARCH & ANALYTICS ACROSS ALL DATES
+// =========================================================================
+window.handleGlobalProductSearch = function(queryText) {
+    const resultBox = document.getElementById('globalProductSearchResult');
+    const clearBtn = document.getElementById('clearProductSearchBtn');
+    if (!resultBox) return;
+
+    const query = (queryText || '').trim().toLowerCase();
+    if (!query) {
+        resultBox.classList.add('hidden');
+        resultBox.innerHTML = '';
+        if (clearBtn) clearBtn.classList.add('hidden');
+        return;
+    }
+
+    if (clearBtn) clearBtn.classList.remove('hidden');
+
+    let totalSoldPieces = 0;
+    let totalSoldAmount = 0;
+    let totalCostAmount = 0;
+    let matchedRows = [];
+
+    allEntries.forEach(entry => {
+        const dateFormatted = entry.dateTime
+            ? new Date(entry.dateTime).toLocaleDateString('bn-BD', { year: 'numeric', month: 'short', day: 'numeric' })
+            : 'তারিখ নেই';
+
+        if (Array.isArray(entry.items) && entry.items.length > 0) {
+            entry.items.forEach(item => {
+                const itemName = (item.productName || '').toLowerCase();
+                if (itemName.includes(query)) {
+                    const qty = Number(item.quantity || 1);
+                    const sell = Number(item.sellPrice || 0);
+                    const cost = Number(item.costPrice || 0);
+                    totalSoldPieces += qty;
+                    totalSoldAmount += sell;
+                    totalCostAmount += cost;
+                    matchedRows.push({
+                        date: dateFormatted,
+                        customer: entry.customerName || 'General',
+                        productName: item.productName,
+                        size: item.size || '',
+                        qty,
+                        sell,
+                        profit: sell - cost
+                    });
+                }
+            });
+        } else if ((entry.productName || '').toLowerCase().includes(query)) {
+            const sell = Number(entry.sellPrice || 0);
+            const cost = Number(entry.costPrice || 0);
+            totalSoldPieces += 1;
+            totalSoldAmount += sell;
+            totalCostAmount += cost;
+            matchedRows.push({
+                date: dateFormatted,
+                customer: entry.customerName || 'General',
+                productName: entry.productName,
+                size: '',
+                qty: 1,
+                sell,
+                profit: sell - cost
+            });
+        }
+    });
+
+    // Check current remaining stock in catalog for matching product(s)
+    const matchingCatalogProducts = productCatalog.filter(p => (p.name || '').toLowerCase().includes(query));
+    let stockInfoHtml = '';
+    if (matchingCatalogProducts.length > 0) {
+        stockInfoHtml = matchingCatalogProducts.map(p => {
+            const sizesArr = Array.isArray(p.sizes) ? p.sizes : [];
+            const remStock = sizesArr.length > 0
+                ? sizesArr.reduce((s, x) => s + Number(x.qty || 0), 0)
+                : Number(p.stockQty || 0);
+            const sizeList = sizesArr.length > 0
+                ? sizesArr.map(s => `${s.size}: ${s.qty}টি`).join(', ')
+                : `মোট: ${remStock}টি`;
+            return `<div class="text-xs text-indigo-300 bg-slate-900/90 border border-indigo-500/30 rounded-lg px-3 py-1.5 flex justify-between items-center">
+                <span>বর্তমান স্টক (<b>${p.name}</b>):</span>
+                <span class="font-bold text-amber-300">${remStock} পিস (${sizeList})</span>
+            </div>`;
+        }).join('');
+    }
+
+    const totalProfit = totalSoldAmount - totalCostAmount;
+
+    if (matchedRows.length === 0 && matchingCatalogProducts.length === 0) {
+        resultBox.innerHTML = `<div class="text-center py-4 text-xs text-slate-400 bg-slate-900/70 rounded-xl border border-slate-700">"${queryText}" নামে কোনো প্রোডাক্ট বা বিক্রয় তথ্য পাওয়া যায়নি।</div>`;
+        resultBox.classList.remove('hidden');
+        return;
+    }
+
+    resultBox.innerHTML = `
+        <div class="grid grid-cols-3 gap-2 bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-center">
+            <div>
+                <span class="text-[10px] text-slate-400 block">মোট বিক্রি (পিস)</span>
+                <span class="text-sm font-extrabold text-indigo-400">${totalSoldPieces} পিস</span>
+            </div>
+            <div>
+                <span class="text-[10px] text-slate-400 block">মোট বিক্রয় টাকা</span>
+                <span class="text-sm font-extrabold text-slate-100">৳${totalSoldAmount.toLocaleString('en-IN')}</span>
+            </div>
+            <div>
+                <span class="text-[10px] text-slate-400 block">মোট লাভ</span>
+                <span class="text-sm font-extrabold ${totalProfit >= 0 ? 'text-emerald-400' : 'text-red-400'}">৳${totalProfit.toLocaleString('en-IN')}</span>
+            </div>
+        </div>
+        ${stockInfoHtml}
+        <div class="max-h-52 overflow-y-auto space-y-1.5 pr-0.5">
+            ${matchedRows.map(r => `
+                <div class="bg-slate-900/90 border border-slate-700/70 rounded-lg p-2 flex justify-between items-center text-xs">
+                    <div>
+                        <div class="font-semibold text-slate-200">${r.productName} ${r.size ? `<span class="text-indigo-400">[${r.size}]</span>` : ''} × <b>${r.qty} পিস</b></div>
+                        <div class="text-[10px] text-slate-400">${r.date} • কাস্টমার: ${r.customer}</div>
+                    </div>
+                    <div class="text-right">
+                        <div class="font-bold text-slate-100">৳${r.sell.toLocaleString('en-IN')}</div>
+                        <div class="text-[10px] ${r.profit >= 0 ? 'text-emerald-400' : 'text-red-400'}">${r.profit >= 0 ? '+' : ''}৳${r.profit}</div>
+                    </div>
+                </div>
+            `).join('')}
+        </div>
+    `;
+    resultBox.classList.remove('hidden');
+};
+
+window.clearGlobalProductSearch = function() {
+    const input = document.getElementById('globalProductSearchInput');
+    const resultBox = document.getElementById('globalProductSearchResult');
+    const clearBtn = document.getElementById('clearProductSearchBtn');
+    if (input) input.value = '';
+    if (resultBox) {
+        resultBox.classList.add('hidden');
+        resultBox.innerHTML = '';
+    }
+    if (clearBtn) clearBtn.classList.add('hidden');
+};
+
+// =========================================================================
+// AUTH & NAVIGATION
+// =========================================================================
 window.handleAuth = function(e) {
     e.preventDefault();
     const pin = document.getElementById('pinInput').value;
@@ -212,6 +532,7 @@ window.switchTab = function(tabName) {
 
 function initApp() {
     setAutoDateTime();
+    resetSizeDropdownAndBanner();
 
     onSnapshot(collection(db, "cerrygant_products"), (snapshot) => {
         productCatalog = [];
@@ -220,6 +541,11 @@ function initApp() {
         });
         productCatalog.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
         renderCatalogManagerList();
+
+        const searchInput = document.getElementById('globalProductSearchInput');
+        if (searchInput && searchInput.value.trim()) {
+            handleGlobalProductSearch(searchInput.value);
+        }
     }, (error) => {
         console.error("Product Catalog Error: ", error);
     });
@@ -241,6 +567,11 @@ function initApp() {
         renderFilteredHistory();
         renderDuePage();
         updateSummary(totalSalesVal, totalNetProfitVal);
+
+        const searchInput = document.getElementById('globalProductSearchInput');
+        if (searchInput && searchInput.value.trim()) {
+            handleGlobalProductSearch(searchInput.value);
+        }
     }, (error) => {
         console.error("Firestore Error: ", error);
     });
@@ -262,9 +593,13 @@ function initApp() {
     });
 }
 
-// Cart Management with Auto Quantity Price Multiplication
+// =========================================================================
+// CART MANAGEMENT WITH SIZE & STOCK VALIDATION
+// =========================================================================
 window.addCartItem = function() {
+    const catalogId = document.getElementById('selectedCatalogId').value;
     const name = document.getElementById('cartProductName').value.trim();
+    const size = document.getElementById('cartProductSize').value;
     const qty = parseInt(document.getElementById('cartProductQty').value) || 1;
     const unitCost = parseFloat(document.getElementById('cartCostPrice').value) || 0;
     const unitSell = parseFloat(document.getElementById('cartSellPrice').value) || 0;
@@ -274,11 +609,31 @@ window.addCartItem = function() {
         return;
     }
 
+    // Validate available stock if product exists in catalog
+    const matchedProd = productCatalog.find(p => p.id === catalogId || (p.name || '').trim().toLowerCase() === name.toLowerCase());
+    if (matchedProd) {
+        const sizesArr = Array.isArray(matchedProd.sizes) ? matchedProd.sizes : [];
+        if (sizesArr.length > 0 && size) {
+            const sizeObj = sizesArr.find(s => s.size === size);
+            const alreadyInCartQty = currentCart
+                .filter(c => c.catalogId === matchedProd.id && c.size === size)
+                .reduce((sum, c) => sum + c.quantity, 0);
+            const available = sizeObj ? Number(sizeObj.qty || 0) : 0;
+
+            if (qty + alreadyInCartQty > available) {
+                alert(`দুঃখিত! "${matchedProd.name}" (${size} সাইজ) স্টকে মাত্র ${available} পিস আছে।`);
+                return;
+            }
+        }
+    }
+
     const totalCostForThisItem = unitCost * qty;
     const totalSellForThisItem = unitSell * qty;
 
     currentCart.push({
+        catalogId: matchedProd ? matchedProd.id : '',
         productName: name,
+        size: size || '',
         quantity: qty,
         unitCost: unitCost,
         unitSell: unitSell,
@@ -286,10 +641,12 @@ window.addCartItem = function() {
         sellPrice: totalSellForThisItem
     });
 
+    document.getElementById('selectedCatalogId').value = '';
     document.getElementById('cartProductName').value = '';
     document.getElementById('cartProductQty').value = '1';
     document.getElementById('cartCostPrice').value = '';
     document.getElementById('cartSellPrice').value = '';
+    resetSizeDropdownAndBanner();
 
     renderCartUI();
 };
@@ -316,10 +673,11 @@ function renderCartUI() {
     currentCart.forEach((item, idx) => {
         totalCost += item.costPrice;
         totalSell += item.sellPrice;
+        const sizeTag = item.size ? `<span class="text-amber-300 font-semibold">[${item.size}]</span> ` : '';
         html += `
             <div class="bg-slate-900 border border-slate-700 p-2 rounded-lg flex justify-between items-center text-xs">
                 <div>
-                    <span class="font-bold text-slate-200">${item.productName}</span> 
+                    <span class="font-bold text-slate-200">${item.productName}</span> ${sizeTag}
                     <span class="text-indigo-400 font-semibold">(${item.quantity}টি)</span>
                     <div class="text-[10px] text-slate-400">কেনা: ৳${item.costPrice} | বিক্রি: ৳${item.sellPrice}</div>
                 </div>
@@ -344,6 +702,57 @@ function renderCartUI() {
     }
 }
 
+// =========================================================================
+// SAVE SALE & AUTOMATICALLY DEDUCT STOCK QUANTITY BY SIZE
+// =========================================================================
+async function deductStockForSoldItems(soldItems) {
+    // Group sold quantities by product ID + size
+    const deductionsByProduct = {};
+
+    soldItems.forEach(item => {
+        const prod = productCatalog.find(p =>
+            (item.catalogId && p.id === item.catalogId) ||
+            (p.name || '').trim().toLowerCase() === (item.productName || '').trim().toLowerCase()
+        );
+        if (!prod) return;
+
+        if (!deductionsByProduct[prod.id]) {
+            deductionsByProduct[prod.id] = { prod, items: [] };
+        }
+        deductionsByProduct[prod.id].items.push(item);
+    });
+
+    for (const prodId in deductionsByProduct) {
+        const { prod, items } = deductionsByProduct[prodId];
+        const updatedSizes = Array.isArray(prod.sizes) ? prod.sizes.map(s => ({ ...s })) : [];
+        let totalDeducted = 0;
+
+        items.forEach(sold => {
+            const qtySold = Number(sold.quantity || 1);
+            totalDeducted += qtySold;
+
+            if (updatedSizes.length > 0) {
+                const targetSize = sold.size
+                    ? updatedSizes.find(s => s.size.toLowerCase() === sold.size.toLowerCase())
+                    : updatedSizes.find(s => Number(s.qty) > 0);
+                if (targetSize) {
+                    targetSize.qty = Math.max(0, Number(targetSize.qty || 0) - qtySold);
+                }
+            }
+        });
+
+        const newTotalStock = updatedSizes.length > 0
+            ? updatedSizes.reduce((sum, s) => sum + Number(s.qty || 0), 0)
+            : Math.max(0, Number(prod.stockQty || 0) - totalDeducted);
+
+        await updateDoc(doc(db, "cerrygant_products", prodId), {
+            sizes: updatedSizes,
+            stockQty: newTotalStock,
+            updatedAt: new Date()
+        });
+    }
+}
+
 window.handleAddEntry = async function(e) {
     e.preventDefault();
     if(currentCart.length === 0) {
@@ -359,12 +768,17 @@ window.handleAddEntry = async function(e) {
     let totalSell = currentCart.reduce((sum, i) => sum + i.sellPrice, 0);
     let profit = totalSell - totalCost;
     
-    let productNameSummary = currentCart.map(i => `${i.productName} (${i.quantity}টি)`).join(', ');
+    let productNameSummary = currentCart.map(i => {
+        const sizeText = i.size ? ` - ${i.size}` : '';
+        return `${i.productName}${sizeText} (${i.quantity}টি)`;
+    }).join(', ');
 
     try {
+        const itemsToSave = [...currentCart];
+
         await addDoc(collection(db, "cerrygant_sales"), {
             dateTime,
-            items: currentCart,
+            items: itemsToSave,
             productName: productNameSummary,
             customerName,
             customerNote: '', 
@@ -374,18 +788,25 @@ window.handleAddEntry = async function(e) {
             profit,
             createdAt: new Date()
         });
+
+        // Auto-deduct sold quantities from product stock
+        await deductStockForSoldItems(itemsToSave);
         
         currentCart = [];
         renderCartUI();
         document.getElementById('entryForm').reset();
         document.getElementById('previewBox').classList.add('hidden');
+        resetSizeDropdownAndBanner();
         setAutoDateTime();
-        alert("সেলস এন্ট্রি সফলভাবে সেভ হয়েছে!");
+        alert("সেলস এন্ট্রি সেভ হয়েছে এবং স্টক থেকে অটোমেটিক কমে গেছে!");
     } catch (err) {
         alert("ডাটা সেভ করতে সমস্যা হয়েছে: " + err.message);
     }
 };
 
+// =========================================================================
+// HISTORY, EDIT, DUE & SUMMARY FUNCTIONS (ORIGINAL LOGIC PRESERVED)
+// =========================================================================
 window.filterBySpecificDate = function(val) {
     selectedSearchDate = val; 
     const clearBtn = document.getElementById('clearDateBtn');
@@ -415,7 +836,6 @@ function renderFilteredHistory() {
     renderDateGroupedHistory(filtered);
 }
 
-// Grouped Edit Modal Functions
 window.editEntry = function(id) {
     const item = allEntries.find(e => e.id === id);
     if (!item) return;
