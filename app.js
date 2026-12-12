@@ -20,6 +20,7 @@ let productCatalog = [];
 let dateNotes = {}; 
 let selectedSearchDate = ''; 
 let selectedDueCustomerQuery = '';
+let selectedReportMonthKey = ''; // YYYY-MM format (defaults to previous completed month)
 let currentCart = []; 
 
 function setAutoDateTime() {
@@ -30,6 +31,240 @@ function setAutoDateTime() {
         dtInput.value = now.toISOString().slice(0, 16);
     }
 }
+
+// Returns YYYY-MM for the previous completed calendar month
+// e.g. In October -> returns September; in November -> returns October; in January -> returns previous year's December
+function getPreviousCompletedMonthKey() {
+    const now = new Date();
+    let year = now.getFullYear();
+    let month = now.getMonth(); // 0-indexed: Jan=0, Oct=9, Nov=10, Dec=11
+    if (month === 0) {
+        year -= 1;
+        month = 12;
+    }
+    return `${year}-${String(month).padStart(2, '0')}`;
+}
+
+function formatMonthKeyLabel(monthKey) {
+    if (!monthKey || !monthKey.includes('-')) return monthKey;
+    const [y, m] = monthKey.split('-').map(Number);
+    const d = new Date(y, m - 1, 1);
+    return d.toLocaleDateString('bn-BD', { year: 'numeric', month: 'long' });
+}
+
+// =========================================================================
+// AUTO COMPLETED MONTHLY SALES REPORT & PDF DOWNLOAD
+// =========================================================================
+function renderMonthlySalesSummary() {
+    const headingEl = document.getElementById('monthlySummaryHeading');
+    const selectorEl = document.getElementById('monthlyReportSelector');
+    const bodyEl = document.getElementById('monthlySummaryBody');
+    if (!bodyEl || !selectorEl) return;
+
+    const prevCompletedKey = getPreviousCompletedMonthKey();
+    if (!selectedReportMonthKey) {
+        selectedReportMonthKey = prevCompletedKey;
+    }
+
+    // Collect all unique YYYY-MM keys from entries + always include previous completed month & current month
+    const now = new Date();
+    const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const monthSet = new Set([prevCompletedKey, currentMonthKey]);
+    allEntries.forEach(entry => {
+        if (entry.dateTime && entry.dateTime.length >= 7) {
+            monthSet.add(entry.dateTime.slice(0, 7));
+        }
+    });
+
+    const sortedMonths = Array.from(monthSet).sort((a, b) => b.localeCompare(a));
+    selectorEl.innerHTML = sortedMonths.map(mKey => {
+        const label = formatMonthKeyLabel(mKey);
+        const tag = mKey === prevCompletedKey ? ' (গত পূর্ণ মাস)' : (mKey === currentMonthKey ? ' (চলতি মাস)' : '');
+        return `<option value="${mKey}" ${mKey === selectedReportMonthKey ? 'selected' : ''}>${label}${tag}</option>`;
+    }).join('');
+
+    const activeLabel = formatMonthKeyLabel(selectedReportMonthKey);
+    if (headingEl) {
+        headingEl.innerText = selectedReportMonthKey === prevCompletedKey
+            ? `${activeLabel}-এর পূর্ণ বিক্রয় রিপোর্ট`
+            : `${activeLabel}-এর বিক্রয় রিপোর্ট`;
+    }
+
+    const monthEntries = allEntries.filter(e => e.dateTime && e.dateTime.startsWith(selectedReportMonthKey));
+
+    const totalMonthSell = monthEntries.reduce((sum, e) => sum + Number(e.sellPrice || 0), 0);
+    const totalMonthCost = monthEntries.reduce((sum, e) => sum + Number(e.costPrice || 0), 0);
+    const totalMonthProfit = monthEntries.reduce((sum, e) => sum + Number(e.profit || 0), 0);
+    const totalMonthDue = monthEntries.reduce((sum, e) => sum + Number(e.dueAmount || 0), 0);
+
+    let totalMonthPieces = 0;
+    monthEntries.forEach(e => {
+        if (Array.isArray(e.items) && e.items.length > 0) {
+            e.items.forEach(i => { totalMonthPieces += Number(i.quantity || 1); });
+        } else {
+            totalMonthPieces += 1;
+        }
+    });
+
+    if (monthEntries.length === 0) {
+        bodyEl.innerHTML = `
+            <div class="bg-slate-900/80 border border-slate-700 rounded-xl p-3 text-center text-xs text-slate-400">
+                <b>${activeLabel}</b> মাসে কোনো বিক্রয় এন্ট্রি পাওয়া যায়নি।
+            </div>
+        `;
+        return;
+    }
+
+    bodyEl.innerHTML = `
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-slate-900/90 border border-slate-700 rounded-xl p-2.5 text-center">
+            <div>
+                <span class="text-[10px] text-slate-400 block">মোট সেলস</span>
+                <span class="text-sm font-extrabold text-slate-100">৳${totalMonthSell.toLocaleString('en-IN')}</span>
+            </div>
+            <div>
+                <span class="text-[10px] text-slate-400 block">মোট লাভ</span>
+                <span class="text-sm font-extrabold ${totalMonthProfit >= 0 ? 'text-emerald-400' : 'text-red-400'}">৳${totalMonthProfit.toLocaleString('en-IN')}</span>
+            </div>
+            <div>
+                <span class="text-[10px] text-slate-400 block">মোট বাকি</span>
+                <span class="text-sm font-extrabold text-amber-400">৳${totalMonthDue.toLocaleString('en-IN')}</span>
+            </div>
+            <div>
+                <span class="text-[10px] text-slate-400 block">বিক্রিত পিস</span>
+                <span class="text-sm font-extrabold text-indigo-400">${totalMonthPieces} পিস (${monthEntries.length} দিন/এন্ট্রি)</span>
+            </div>
+        </div>
+        <div class="text-[11px] text-slate-400 flex justify-between px-1">
+            <span>মোট ক্রয় মূল্য: <b class="text-slate-300">৳${totalMonthCost.toLocaleString('en-IN')}</b></span>
+            <span>ক্যাশ আদায়: <b class="text-emerald-400">৳${Math.max(0, totalMonthSell - totalMonthDue).toLocaleString('en-IN')}</b></span>
+        </div>
+    `;
+}
+
+window.onMonthlySelectorChange = function(monthKey) {
+    selectedReportMonthKey = monthKey;
+    renderMonthlySalesSummary();
+};
+
+window.downloadMonthlyReportPDF = function() {
+    const monthKey = selectedReportMonthKey || getPreviousCompletedMonthKey();
+    const monthLabel = formatMonthKeyLabel(monthKey);
+    const monthEntries = allEntries
+        .filter(e => e.dateTime && e.dateTime.startsWith(monthKey))
+        .sort((a, b) => new Date(a.dateTime) - new Date(b.dateTime));
+
+    if (monthEntries.length === 0) {
+        alert(`${monthLabel} মাসে কোনো বিক্রয় তথ্য নেই, তাই PDF তৈরি করা যাচ্ছে না।`);
+        return;
+    }
+
+    const totalSell = monthEntries.reduce((s, e) => s + Number(e.sellPrice || 0), 0);
+    const totalCost = monthEntries.reduce((s, e) => s + Number(e.costPrice || 0), 0);
+    const totalProfit = monthEntries.reduce((s, e) => s + Number(e.profit || 0), 0);
+    const totalDue = monthEntries.reduce((s, e) => s + Number(e.dueAmount || 0), 0);
+
+    let totalPieces = 0;
+    monthEntries.forEach(e => {
+        if (Array.isArray(e.items) && e.items.length > 0) {
+            e.items.forEach(i => { totalPieces += Number(i.quantity || 1); });
+        } else {
+            totalPieces += 1;
+        }
+    });
+
+    const rowsHtml = monthEntries.map((item, idx) => {
+        const dStr = new Date(item.dateTime).toLocaleDateString('bn-BD', { day: 'numeric', month: 'short', year: 'numeric' });
+        return `
+            <tr style="border-bottom: 1px solid #cbd5e1;">
+                <td style="padding: 6px; font-size: 11px;">${idx + 1}</td>
+                <td style="padding: 6px; font-size: 11px;">${dStr}</td>
+                <td style="padding: 6px; font-size: 11px;">${item.customerName || 'General'}</td>
+                <td style="padding: 6px; font-size: 11px;">${item.productName || ''}</td>
+                <td style="padding: 6px; font-size: 11px; text-align: right;">৳${Number(item.costPrice || 0).toLocaleString('en-IN')}</td>
+                <td style="padding: 6px; font-size: 11px; text-align: right;">৳${Number(item.sellPrice || 0).toLocaleString('en-IN')}</td>
+                <td style="padding: 6px; font-size: 11px; text-align: right;">৳${Number(item.dueAmount || 0).toLocaleString('en-IN')}</td>
+                <td style="padding: 6px; font-size: 11px; text-align: right; font-weight: bold;">৳${Number(item.profit || 0).toLocaleString('en-IN')}</td>
+            </tr>
+        `;
+    }).join('');
+
+    const reportContainer = document.createElement('div');
+    reportContainer.style.padding = '20px';
+    reportContainer.style.fontFamily = 'sans-serif';
+    reportContainer.style.color = '#0f172a';
+    reportContainer.style.background = '#ffffff';
+
+    reportContainer.innerHTML = `
+        <div style="border-bottom: 2px solid #4f46e5; padding-bottom: 10px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center;">
+            <div>
+                <h1 style="margin: 0; font-size: 20px; color: #312e81;">CERRYGANT - মাসিক বিক্রয় রিপোর্ট</h1>
+                <p style="margin: 4px 0 0; font-size: 13px; color: #475569;">মাস: <b>${monthLabel}</b> (${monthKey})</p>
+            </div>
+            <div style="text-align: right; font-size: 11px; color: #64748b;">
+                তৈরির তারিখ: ${new Date().toLocaleDateString('bn-BD')}
+            </div>
+        </div>
+
+        <div style="display: flex; gap: 10px; margin-bottom: 16px;">
+            <div style="flex: 1; background: #f1f5f9; padding: 10px; border-radius: 8px; border: 1px solid #cbd5e1;">
+                <div style="font-size: 10px; color: #475569;">মোট সেলস</div>
+                <div style="font-size: 15px; font-weight: bold;">৳${totalSell.toLocaleString('en-IN')}</div>
+            </div>
+            <div style="flex: 1; background: #f1f5f9; padding: 10px; border-radius: 8px; border: 1px solid #cbd5e1;">
+                <div style="font-size: 10px; color: #475569;">মোট ক্রয় মূল্য</div>
+                <div style="font-size: 15px; font-weight: bold;">৳${totalCost.toLocaleString('en-IN')}</div>
+            </div>
+            <div style="flex: 1; background: #ecfdf5; padding: 10px; border-radius: 8px; border: 1px solid #6ee7b7;">
+                <div style="font-size: 10px; color: #065f46;">মোট নিট লাভ</div>
+                <div style="font-size: 15px; font-weight: bold; color: #047857;">৳${totalProfit.toLocaleString('en-IN')}</div>
+            </div>
+            <div style="flex: 1; background: #fffbeb; padding: 10px; border-radius: 8px; border: 1px solid #fcd34d;">
+                <div style="font-size: 10px; color: #92400e;">মোট বাকি / পিস</div>
+                <div style="font-size: 14px; font-weight: bold; color: #b45309;">৳${totalDue.toLocaleString('en-IN')} (${totalPieces}টি)</div>
+            </div>
+        </div>
+
+        <table style="width: 100%; border-collapse: collapse; text-align: left;">
+            <thead>
+                <tr style="background: #1e293b; color: #ffffff; font-size: 11px;">
+                    <th style="padding: 7px;">#</th>
+                    <th style="padding: 7px;">তারিখ</th>
+                    <th style="padding: 7px;">কাস্টমার</th>
+                    <th style="padding: 7px;">প্রোডাক্ট বিবরণ</th>
+                    <th style="padding: 7px; text-align: right;">ক্রয়</th>
+                    <th style="padding: 7px; text-align: right;">বিক্রয়</th>
+                    <th style="padding: 7px; text-align: right;">বাকি</th>
+                    <th style="padding: 7px; text-align: right;">লাভ</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${rowsHtml}
+            </tbody>
+        </table>
+    `;
+
+    const fileName = `CERRYGANT_Monthly_Report_${monthKey}.pdf`;
+
+    if (typeof html2pdf !== 'undefined') {
+        const opt = {
+            margin: 8,
+            filename: fileName,
+            image: { type: 'jpeg', quality: 0.98 },
+            html2canvas: { scale: 2 },
+            jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+        };
+        html2pdf().set(opt).from(reportContainer).save();
+    } else {
+        // Fallback print-to-PDF window if offline
+        const printWin = window.open('', '_blank');
+        if (printWin) {
+            printWin.document.write(`<html><head><title>${fileName}</title></head><body>${reportContainer.innerHTML}</body></html>`);
+            printWin.document.close();
+            printWin.focus();
+            printWin.print();
+        }
+    }
+};
 
 // =========================================================================
 // LIVE PRODUCT CATALOG & SIZE STOCK (Firestore: cerrygant_products)
@@ -490,7 +725,7 @@ window.clearGlobalProductSearch = function() {
 };
 
 // =========================================================================
-// DUE PAGE CUSTOMER SEARCH & TOTAL DUE CALCULATION
+// DUE PAGE CUSTOMER SEARCH, TOTAL DUE & ONE-CLICK CLEAR ALL TO 0
 // =========================================================================
 window.handleDueCustomerSearch = function(queryText) {
     selectedDueCustomerQuery = queryText || '';
@@ -512,6 +747,34 @@ window.clearDueCustomerSearch = function() {
     if (input) input.value = '';
     if (clearBtn) clearBtn.classList.add('hidden');
     renderDuePage();
+};
+
+window.clearAllDueForSearchedCustomer = async function() {
+    const trimmedQuery = (selectedDueCustomerQuery || '').trim().toLowerCase();
+    if (!trimmedQuery) return;
+
+    const matchingDueEntries = allEntries.filter(item =>
+        Number(item.dueAmount || 0) > 0 &&
+        (item.customerName || 'কাস্টমার').toLowerCase().includes(trimmedQuery)
+    );
+
+    if (matchingDueEntries.length === 0) return;
+
+    const totalSum = matchingDueEntries.reduce((sum, item) => sum + Number(item.dueAmount || 0), 0);
+    const confirmMsg = `"${selectedDueCustomerQuery}"-এর মোট ${matchingDueEntries.length}টি এন্ট্রির সর্বমোট বাকি ৳${totalSum.toLocaleString('en-IN')} একবারেই ০ (শূন্য) করতে চান? (সেলস পেজে বিক্রয় হিসাব অপরিবর্তিত থাকবে)`;
+    if (!confirm(confirmMsg)) return;
+
+    try {
+        await Promise.all(
+            matchingDueEntries.map(entry =>
+                updateDoc(doc(db, "cerrygant_sales", entry.id), { dueAmount: 0 })
+            )
+        );
+        alert(`"${selectedDueCustomerQuery}"-এর সব বাকি (৳${totalSum.toLocaleString('en-IN')}) সফলভাবে ০ করা হয়েছে!`);
+        renderDuePage();
+    } catch (err) {
+        alert("বাকি ০ করতে সমস্যা হয়েছে: " + err.message);
+    }
 };
 
 // =========================================================================
@@ -558,6 +821,7 @@ window.switchTab = function(tabName) {
 function initApp() {
     setAutoDateTime();
     resetSizeDropdownAndBanner();
+    renderMonthlySalesSummary();
 
     onSnapshot(collection(db, "cerrygant_products"), (snapshot) => {
         productCatalog = [];
@@ -591,6 +855,7 @@ function initApp() {
 
         renderFilteredHistory();
         renderDuePage();
+        renderMonthlySalesSummary();
         updateSummary(totalSalesVal, totalNetProfitVal);
 
         const searchInput = document.getElementById('globalProductSearchInput');
@@ -859,7 +1124,6 @@ function renderFilteredHistory() {
     renderDateGroupedHistory(filtered);
 }
 
-// Save note strictly under a single sale entry (not shared with other sales)
 window.saveIndividualSaleNote = async function(entryId) {
     const inputEl = document.getElementById(`saleNoteInput_${entryId}`);
     if (!inputEl) return;
@@ -1103,12 +1367,19 @@ function renderDuePage() {
     if (summaryBanner) {
         if (trimmedQuery) {
             const matchedCustomerDueTotal = filteredDueEntries.reduce((sum, item) => sum + Number(item.dueAmount || 0), 0);
+            const zeroBtnHtml = filteredDueEntries.length > 0
+                ? `<button type="button" onclick="clearAllDueForSearchedCustomer()"
+                    class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-3 py-1.5 rounded-lg shadow transition">
+                    সব বাকি ০ করুন
+                   </button>`
+                : '';
+
             summaryBanner.innerHTML = `
                 <div>
                     <div class="text-xs text-slate-300">"<b class="text-amber-300">${selectedDueCustomerQuery}</b>"-এর মোট বাকি:</div>
-                    <div class="text-[11px] text-slate-400">${filteredDueEntries.length} টি বাকি এন্ট্রি পাওয়া গেছে</div>
+                    <div class="text-base font-extrabold text-amber-400">৳ ${matchedCustomerDueTotal.toLocaleString('en-IN')} <span class="text-[11px] font-normal text-slate-400">(${filteredDueEntries.length} টি এন্ট্রি)</span></div>
                 </div>
-                <div class="text-base font-extrabold text-amber-400">৳ ${matchedCustomerDueTotal.toLocaleString('en-IN')}</div>
+                ${zeroBtnHtml}
             `;
             summaryBanner.classList.remove('hidden');
         } else {
